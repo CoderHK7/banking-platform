@@ -1,0 +1,104 @@
+services:
+  payments-db:
+    image: postgres:16
+    container_name: payments-db
+    environment:
+      POSTGRES_DB: payments_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1234
+    ports:
+      - "5432:5432"
+    volumes:
+      - payments_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d payments_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  payments-service:
+    build: ./payments-service
+    container_name: payments-service
+    depends_on:
+      payments-db:
+        condition: service_healthy
+    environment:
+      PAYMENTS_DB_URL: jdbc:postgresql://payments-db:5432/payments_db
+      PAYMENTS_DB_USER: postgres
+      PAYMENTS_DB_PASS: 1234
+    ports:
+      - "8081:8081"
+
+  ledger-db:
+    image: postgres:16
+    container_name: ledger-db
+    environment:
+      POSTGRES_DB: ledger_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1234
+    ports:
+      - "5433:5432"
+    volumes:
+      - ledger_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ledger_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ledger-service:
+    build: ./ledger-service
+    container_name: ledger-service
+    depends_on:
+      ledger-db:
+        condition: service_healthy
+    environment:
+      LEDGER_DB_URL: jdbc:postgresql://ledger-db:5432/ledger_db
+      LEDGER_DB_USER: postgres
+      LEDGER_DB_PASS: 1234
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      LEDGER_FORCE_FAIL: "false"
+
+    ports:
+      - "8082:8082"
+
+  kafka:
+    image: apache/kafka:4.1.1
+    container_name: kafka
+    ports:
+      # Host access (optional tools on your PC)
+      - "9092:9092"
+    environment:
+      # Single-node KRaft (no ZooKeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      # Two listeners:
+      # - PLAINTEXT for other Docker containers (kafka:19092)
+      # - PLAINTEXT_HOST for your Windows host (localhost:9092)
+      KAFKA_LISTENERS: PLAINTEXT://:19092,PLAINTEXT_HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:19092,PLAINTEXT_HOST://localhost:9092
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+
+      # Single node safety settings
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:19092 --list >/dev/null 2>&1 || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+
+volumes:
+  payments_db_data:
+  ledger_db_data:
